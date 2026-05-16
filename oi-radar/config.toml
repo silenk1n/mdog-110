@@ -1,0 +1,431 @@
+[binance]
+# Endpoint used by the live auto trader. Override for testnet:
+# base_url = "https://testnet.binancefuture.com"
+base_url = "https://fapi.binance.com"
+
+[collector]
+# symbols: 监控列表。设 ["*"] 拉取币安所有 USDT 永续合约
+# 特定列表时只拉表中币，symbols_exclude 排除指定币（全量模式有效）
+symbols = ["*"]
+symbols_exclude = []
+poll_offset_seconds = 10
+book_depth_limit = 50
+http_timeout_seconds = 8
+# Keep full-market collection below Binance's shared per-IP request budget.
+# auto_trader live order reconciliation uses the same public IP.
+max_concurrent_symbols = 8
+bar_retry_delay_seconds = 5
+history_days_on_add = 5
+
+# 全量模式池子筛选阈值（symbols=["*"] 时生效）
+# 满足任一条件即入池，入池后才拉资金费率和盘口深度
+[collector.pool]
+min_quote_volume = 50000       # 5 分钟成交额 > 5 万 USDT
+min_price_chg_pct = 0.5        # |5 分钟涨跌幅| > 0.5%
+min_oi_chg_pct = 2.0           # OI 相对上一根 bar 变化 > 2%
+min_bars_in_pool = 24          # 入池后至少保留 24 根 bar（2 小时）
+exit_quiet_bars = 6            # 连续 6 根 bar 无触发条件才退出池子
+
+[db]
+dsn = ""
+schema = "default"
+
+[cleaner]
+vol_zscore_windows = [72, 144, 288]
+oi_build_start_threshold_pct = 2.0
+oi_build_release_threshold_pct = 10.0
+oi_build_min_bars = 3
+ring_buffer_size = 288
+
+[scorer.opportunity_weights]
+oi = 0.25
+vol = 0.20
+cvd = 0.15
+funding = 0.10
+price = 0.15
+depth = 0.15
+
+[scorer.short_build_weights]
+absorption = 0.25
+oi_flat_build = 0.20
+ask_reload = 0.15
+price_vs_vwap = 0.15
+funding_trend = 0.10
+liq_fuel = 0.15
+
+[scorer.control_risk_weights]
+oi_depth_ratio = 0.30
+slippage = 0.25
+depth_vol = 0.20
+wick = 0.15
+oi_sticky = 0.10
+
+[scorer.thresholds]
+oi_depth_ratio_high = 80
+oi_depth_ratio_extreme = 150
+slippage_high_pct = 3.0
+slippage_extreme_pct = 5.0
+opportunity_hit_pct = 8.0
+opportunity_early_hit_pct = 6.0
+opportunity_24h_full_hit_pct = 12.0
+risk_hit_pct = -10.0
+
+[scorer.state_machine]
+idle_to_watching_opp = 40
+watching_to_candidate_opp = 60
+watching_to_candidate_ctl_max = 70
+watching_to_risk_sbr = 55
+watching_to_risk_ctl = 65
+candidate_to_launched_pct = 3.0
+candidate_to_risk_any = 75
+risk_cooldown_bars = 6
+signal_max_age_hours = 24
+launched_weak_bars = 6
+pullback_watch_bars = 24
+retired_cooldown_minutes = 60
+
+[telegram]
+bot_token = ""
+chat_id = ""
+proxy_url = ""
+min_interval_seconds = 900
+max_per_hour = 5
+daily_review_utc_hour = 13
+# 静音 *->retired 的过渡推送（避免「重点做多候选」尾部跟一条退出消息）
+mute_retired = true
+# 主动推送比状态机更严格，避免弱候选/轻风险刷屏；/top /risk 仍可查看全量。
+min_candidate_opportunity = 70
+candidate_max_short_build_risk = 60
+candidate_max_control_risk = 60
+min_short_risk = 60
+min_control_risk = 60
+
+[auto_trader]
+# 默认只落审计记录，不连接交易所。实盘必须同时设置：
+# OI_RADAR_AUTO_TRADER_ENABLED=true
+# OI_RADAR_AUTO_TRADER_DRY_RUN=false
+# OI_RADAR_BINANCE_API_KEY / OI_RADAR_BINANCE_API_SECRET
+enabled = false
+dry_run = true
+account_equity_usdt = 600
+# Preferred sizing: margin × leverage = notional.
+position_margin_usdt = 20
+position_notional_usdt = 0
+# Fallback only if position_margin_usdt and position_notional_usdt are 0.
+risk_per_trade_usdt = 4.5
+stop_loss_pct = 4.0
+take_profit_pct = 6.0
+leverage = 3
+max_open_trades = 10
+# Aligned with state machine's watching_to_candidate_opp=60: any signal the
+# scorer is willing to call a candidate, auto_trader will trade. Tradeoff is
+# louder fill rate / more false positives — Telegram's candidate-card
+# threshold (min_candidate_opportunity=70) stays tighter so the noise only
+# shows up via 🟢 已下单 / 🔴 已离场 cards.
+min_opportunity = 60
+max_control_risk = 55
+max_short_build_risk = 50
+# SELL mirrors BUY: short_build_risk must be high, while bullish opportunity
+# must stay below this ceiling.
+max_short_opportunity = 50
+min_position_safety = 60
+max_slippage_buy_pct = 3.0
+max_slippage_sell_pct = 3.0
+# 市价入场前的最后一道追高过滤；超过信号价 0.5% 放弃。
+max_entry_chase_pct = 0.5
+# 允许风险/偏空信号触发真实做空。默认 false，必须显式打开。
+enable_short = false
+min_short_risk = 60
+# Deprecated for auto-trader entry: control_risk is a non-directional risk
+# alert, not a short trigger. Keep this high so older deployments cannot open
+# control_risk-only shorts after config sync.
+min_control_risk = 999
+one_symbol_cooldown_hours = 1
+max_hold_hours = 24
+# 0 disables each circuit breaker. daily_loss_stop_usdt fires when the
+# trailing 24h realized PnL <= -value; weekly_loss_stop_usdt is the same on
+# 7d; consecutive_loss_stop counts losing trades in a row from most recent.
+daily_loss_stop_usdt = 50
+consecutive_loss_stop = 5
+weekly_loss_stop_usdt = 0
+stale_bar_minutes = 15
+paper_exit_poll_seconds = 60
+# Live-only: how often the auto trader polls Binance to reconcile filled
+# SL/TP orders into analytics.auto_trades. Without this, live PnL never
+# closes out and the daily/weekly/consecutive-loss circuit breakers stay
+# disarmed.
+live_reconcile_poll_seconds = 300
+# Live-only: cadence for the managed-exit overlay (early failure / aging /
+# software breakeven / trail giveback). Independent from reconcile so we can
+# run management on a slower clock if we ever rate-limit.
+live_manage_poll_seconds = 300
+
+# Margin pre-flight. Live-only: before record_pending_trade + MARKET entry,
+# fetch availableBalance from /fapi/v2/account and require
+#   available >= plan.margin_usdt * margin_buffer_pct
+# Default 1.2 = 20% headroom for MARKET slip + algo SL/TP maintenance margin.
+# Set to 0 to disable (legacy behavior). On a miss the service writes a clean
+# `rejected:insufficient_margin` row — NOT another `entry_unknown` ghost.
+margin_buffer_pct = 1.2
+# After this many consecutive insufficient_margin rejections the service
+# pauses signal processing for insufficient_margin_pause_minutes and writes an
+# ERROR alert. Prevents the 99-orphans-in-a-day scenario observed 2026-05-14.
+# Set threshold = 0 to disable the breaker.
+insufficient_margin_pause_threshold = 3
+insufficient_margin_pause_minutes = 60
+
+# entry_unknown reconcile sweep. Live-only: rows whose MARKET entry call
+# raised get marked entry_unknown; this sweep classifies them after a small
+# settle window. _sweep_after_minutes is the minimum age before we touch the
+# row (Binance can need a moment to settle after a timeout). The sweep
+# always queries /fapi/v2/positionRisk and only releases the symbol_open
+# lock on proof of zero exposure (-> entry_failed) or marks orphan_position
+# on detected exposure. _expire_after_hours is an alert-escalation
+# ceiling: rows still stuck past this window AND whose positionRisk lookup
+# keeps failing get an ERROR alert, but the row stays entry_unknown and
+# the lock is preserved (releasing the lock on a row we can't classify
+# would be the original 24h-bug). Set _sweep_after_minutes = 0 to disable
+# the sweep; _expire_after_hours = 0 disables only the alert escalation.
+entry_unknown_sweep_after_minutes = 5
+entry_unknown_expire_after_hours = 24
+
+# --- Entry-policy bundle (P1 from 2026-05-15 retrospective) ---
+#
+# Session filter: UTC hours at which new entries are blocked. Empty list
+# means no filter (legacy). The 2026-05-10..05-15 audit showed Asia 04-08
+# UTC net +$40 vs US 12-16 UTC net -$26 on 123 closed BUY trades. A
+# recommended starting filter that blocks the US morning is below; apply
+# in /opt/oi-radar/config.toml, not in repo defaults.
+# blocked_hours_utc = [12, 13, 14, 15, 16]
+blocked_hours_utc = []
+
+# Volatility-adaptive sizing: when true, build_trade_plan derives the
+# effective SL distance from the average 1h bar range and sizes notional
+# toward risk_per_trade_usdt, capped by position_margin_usdt * leverage when
+# position_margin_usdt is set. Resolves the "all SLs land at the same
+# $-2.40..-$2.50 fixed-margin loss" pattern seen in the audit. Off by
+# default — legacy fixed-margin behavior is preserved unless enabled.
+vol_adaptive_sizing_enabled = false
+# Effective SL = max(stop_loss_pct_floor, vol_sl_multiplier * avg_bar_range_pct_1h)
+# 2.5x average bar range means a "normal" hour's worth of vol still fits
+# inside the SL. Floor 2.0 keeps the SL meaningful on very calm symbols.
+vol_sl_multiplier = 2.5
+stop_loss_pct_floor = 2.0
+# Effective TP = max(take_profit_pct_floor, sl_pct * tp_to_sl_ratio).
+# 1.5 R:R is the historical breakeven boundary observed in the audit
+# (current actual 1.47); pushing to 1.5+ adds margin of safety.
+take_profit_pct_floor = 3.0
+tp_to_sl_ratio = 1.5
+
+# Score-tier sizing: notional is multiplied by tier_multiplier based on
+# signal strength (opportunity for BUY, short_build_risk for SELL). All
+# defaults are 1.0 so legacy configs see no sizing change. Recommended
+# starting point once vol-adaptive is on:
+#   size_tier_high_opportunity = 80
+#   size_tier_mid_opportunity = 70
+#   size_tier_high_multiplier = 1.0
+#   size_tier_mid_multiplier = 0.6
+#   size_tier_low_multiplier = 0.3
+# Logic: strong signals (>=80) get full size; mid (70-79) trade smaller
+# while we accumulate stats; weak (60-69, just above the min gate) are
+# essentially test trades.
+size_tier_high_opportunity = 80
+size_tier_mid_opportunity = 70
+size_tier_high_multiplier = 1.0
+size_tier_mid_multiplier = 1.0
+size_tier_low_multiplier = 1.0
+
+# --- Short-side sandbox (Phase A2 of the 2026-05-15 retrospective) ---
+#
+# Goal: flow more SELL samples into production audit without risking
+# long-side capital. Empirical baseline from the 5/10-5/15 audit:
+# scorer emitted 605 opportunity / 293 control_risk / only 15
+# hidden_short over 10 days; nearly all SELL signals were rejected on
+# `signal_type_not_hidden_short`. Most of those rejects also had
+# sbr < 30, so simply widening the type whitelist without keeping the
+# sbr / opportunity / control_risk numeric gates would just buy garbage.
+#
+# accepted_short_signal_types: signal_type values the SELL gate will
+# admit. Default = ["hidden_short"] (legacy).
+#
+# IMPORTANT: scorer state_machine emits 'control_risk' only when sbr
+# < watching_to_risk_sbr (default 55), so widening the whitelist
+# alone is unreachable — the single min_short_risk = 60 gate would
+# still reject every real control_risk signal on
+# `short_risk_too_low`. Pair the widened whitelist with
+# `min_short_risk_overrides` below so each type gets its own sbr floor.
+#
+# Recommended Phase A2 overlay (apply on the prod /opt/oi-radar/config.toml):
+#   accepted_short_signal_types = ["hidden_short", "control_risk"]
+#   min_short_risk = 60
+#   min_short_risk_overrides = { control_risk = 30 }
+accepted_short_signal_types = ["hidden_short"]
+#
+# Per-signal_type sbr floor override. Empty default means every type
+# falls back to min_short_risk. When a type has an entry here, its
+# sbr gate uses that value instead of min_short_risk. TOML inline
+# table syntax keeps everything inside the [auto_trader] section.
+# Example override:
+#   min_short_risk_overrides = { control_risk = 30 }
+min_short_risk_overrides = {}
+#
+# Per-side concurrency and loss caps. 0 = inherit the unsuffixed value.
+# Phase A2 sandbox values (apply on the prod overlay):
+#   max_open_shorts = 1
+#   daily_loss_stop_usdt_short = 10
+#   position_margin_usdt_short = 10   # half of long side
+#   max_entry_chase_pct_short = 0.2
+max_open_shorts = 0
+daily_loss_stop_usdt_short = 0
+position_margin_usdt_short = 0
+max_entry_chase_pct_short = 0
+
+# --- Universe filters (Phase D of the 2026-05-15 retrospective) ---
+#
+# Symbol-level liquidity / squeeze / vol gates layered ON TOP of the
+# existing signal-quality thresholds. All defaults are off so legacy
+# configs are behavior-neutral. Missing/incomplete data never
+# auto-blocks: 24h quote volume requires a full 288 closed 5m bars,
+# and 1h bar range requires 12 valid bars before either filter can
+# reject a symbol. Recommended starting overlay:
+#
+#   min_quote_volume_24h_usdt = 5_000_000   # skip thin alts
+#   min_bid_depth_usdt = 100_000             # skip thin books
+#   max_oi_burst_pct_1h = 400                # skip 5x+ OI spikes
+#   min_avg_bar_range_pct_1h = 0.4           # skip too-calm symbols
+#   max_funding_rate_pct_long = 0.05         # skip crowded longs
+#   min_funding_rate_pct_short = -0.05       # skip crowded shorts
+#
+min_quote_volume_24h_usdt = 0
+min_bid_depth_usdt = 0
+max_oi_burst_pct_1h = 0
+min_avg_bar_range_pct_1h = 0
+max_funding_rate_pct_long = 0
+min_funding_rate_pct_short = -100
+
+# Score-tiered entry chase ceilings. Both default to max_entry_chase_pct so
+# legacy configs see no change. Per the 2026-05-12 edge analysis, opp >=70
+# can fast-track; opp 60-69 needs the entry to stay close to signal price.
+# Set to 0 / leave commented to keep the legacy single-ceiling behavior.
+# chase_pct_high_tier = 0.5
+# chase_pct_mid_tier = 0.2
+# high_tier_opportunity = 70
+
+# Managed-exit overlays. All thresholds default to 0 = off so this file in
+# the repo never silently enables managed exits on deploy. Each non-zero
+# value below is a suggested starting point from the 2026-05-12 trade-edge
+# analysis; copy into your environment overlay (not this file) only after
+# validating in paper for ~30 closed trades.
+#
+# # Early failure exit (15m). Targets SL-group median 入场后 15m 价格 -0.61% /
+# # OI -1.08%. Two independent triggers: price drop alone, OR OI drop AND
+# # CVD-since-open < 0.
+# early_exit_minutes = 15
+# early_exit_price_drop_pct = 1.0
+# early_exit_oi_drop_pct = 1.0
+#
+# # Aging exit (60m). Targets TP/SL hold-time gap (59m vs 142m). Fires if
+# # OI leaked and (price <= entry OR MFE < aging_exit_mfe_floor_pct).
+# aging_exit_minutes = 60
+# aging_exit_oi_drop_pct = 1.0
+# aging_exit_mfe_floor_pct = 2.0
+#
+# # Software breakeven + trailing. Both overlay the exchange SL — the
+# # on-exchange SL stays as the hard floor. Targets gave-back-profit cases
+# # like BANANAS31USDT (MFE +5.68% -> SL) and ROBOUSDT (MFE +5.03% -> SL).
+# #
+# # 2026-05-15 calibration (long-side, 123 closed BUY trades):
+# #   - Among 74 SL hits, 50th-percentile MFE before reversal = 1.51%,
+# #     mean = 1.86%. A BE arm at 1.0% catches 31/74 losers (~$76 saved);
+# #     1.5% catches 26/74 (~$64 saved). The PR #17 suggested 3.0% only
+# #     catches 9/74 (~$22).
+# #   - All 49 TP winners had MFE >= 1.5%, so BE at 1.0–1.5% has zero
+# #     cost on the winner side in this sample.
+# #   - Trailing: TP-group mean MFE 6.03% / median 5.87%; a trail arm at
+# #     4.0% with 1.5% giveback would capture roughly the same TP outcomes
+# #     while protecting late reversals.
+# # Recommended starting overlay (apply in /opt/oi-radar/config.toml,
+# # not in repo defaults):
+# breakeven_arm_mfe_pct = 1.0
+# trail_arm_mfe_pct = 4.0
+# trail_giveback_pct = 1.5
+# trail_partial_close_fraction = 0.0
+early_exit_minutes = 0
+early_exit_price_drop_pct = 0
+early_exit_oi_drop_pct = 0
+aging_exit_minutes = 0
+aging_exit_oi_drop_pct = 0
+aging_exit_mfe_floor_pct = 0
+breakeven_arm_mfe_pct = 0
+trail_arm_mfe_pct = 0
+trail_giveback_pct = 0
+trail_partial_close_fraction = 0
+
+# Short-side managed-exit overlays. Direction-inverted from longs: a
+# successful short sees OI deflate, a failing short sees OI keep rising as
+# the distribution is absorbed. So early/aging exits trigger on OI *rising*
+# (not dropping) and the CVD confluence flips to net-buyer. All thresholds
+# default to 0 = off; copy into an environment overlay after ~30 paper
+# closes worth of data.
+#
+# # Early failure (15m). Mirror of long early_exit, with two triggers:
+# # price moved against the short by early_exit_price_rise_pct, OR OI rose
+# # past early_exit_oi_rise_pct with CVD turning net-buyer.
+# early_exit_minutes_short = 15
+# early_exit_price_rise_pct = 1.0
+# early_exit_oi_rise_pct = 1.0
+#
+# # Aging (60m). Fires when the short hasn't paid out (profit <= 0 or MFE
+# # < floor) AND OI kept rising past aging_exit_oi_rise_pct — failed
+# # distribution being eaten.
+# aging_exit_minutes_short = 60
+# aging_exit_oi_rise_pct = 1.0
+# aging_exit_mfe_floor_pct_short = 2.0
+#
+# # Software breakeven + trailing. Profit-based; same semantics as longs.
+# breakeven_arm_mfe_pct_short = 3.0
+# trail_arm_mfe_pct_short = 5.0
+# trail_giveback_pct_short = 2.0
+# trail_partial_close_fraction_short = 0.0
+# Live overlays enabled. Initial values seeded from the 2026-05-12 long
+# trade-edge analysis (no short-specific empirical data yet) — operator is
+# accepting that risk in exchange for skipping paper validation. Rollback
+# = set the row back to 0 and re-deploy; behavior reverts to bare SL/TP.
+early_exit_minutes_short = 15
+early_exit_price_rise_pct = 1.0
+early_exit_oi_rise_pct = 1.0
+aging_exit_minutes_short = 60
+aging_exit_oi_rise_pct = 1.0
+aging_exit_mfe_floor_pct_short = 2.0
+breakeven_arm_mfe_pct_short = 3.0
+trail_arm_mfe_pct_short = 5.0
+trail_giveback_pct_short = 2.0
+trail_partial_close_fraction_short = 0
+
+# Per-side SL/TP/max_hold overrides. 0 = inherit from the unsuffixed long
+# value, which matches legacy behavior. The short follow-through window is
+# tighter (no OI expansion to ride), so a stricter envelope (e.g. 3.0 / 5.0
+# / 8h) is a reasonable starting point once enable_short flips on.
+stop_loss_pct_short = 0
+take_profit_pct_short = 0
+max_hold_hours_short = 0
+
+[retention]
+# How many days a symbol must be absent from [collector].symbols before
+# auto-cleanup is willing to purge its history. The systemd timer is dry-run
+# only — actual deletion still requires /cleanup_run CONFIRM or manual CLI.
+auto_symbol_grace_days = 30
+# Whether retired-symbol cleanup also drops analytics.signals rows for that
+# symbol. Default false to preserve hit-rate / review history.
+auto_symbol_delete_signals = false
+# Per-table age-based retention. 0 means "keep forever".
+raw_book_snap_days = 7
+analytics_book_days = 14
+raw_market_days = 90
+analytics_market_days = 180
+scores_days = 180
+system_alerts_days = 30
+signals_days = 0
+# Run VACUUM (ANALYZE) on each cleaned table after age-based execute. Off by
+# default; turn on if you have a small DB and want immediate space reclaim.
+vacuum_after_cleanup = false

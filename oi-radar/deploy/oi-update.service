@@ -1,0 +1,10 @@
+[Unit]
+Description=OI Radar Auto-Update from GitHub
+After=network-online.target postgresql.service
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+ExecStart=/opt/oi-radar/deploy/update_server.sh
+StandardOutput=journal
+StandardError=journal

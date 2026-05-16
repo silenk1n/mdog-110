@@ -1,0 +1,14 @@
+.DS_Store
+__pycache__/
+*.py[cod]
+*.egg-info/
+.pytest_cache/
+.venv/
+.env
+.env.*
+config.local.toml
+reports/
+data/
+env.local
+deploy/oi-radar.env.live
+*.env.live

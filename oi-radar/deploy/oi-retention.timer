@@ -1,0 +1,10 @@
+[Unit]
+Description=Run OI Radar retired symbol cleanup daily
+
+[Timer]
+OnCalendar=*-*-* 04:17:00
+Persistent=true
+Unit=oi-retention.service
+
+[Install]
+WantedBy=timers.target

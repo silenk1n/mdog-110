@@ -1,0 +1,13 @@
+[Unit]
+Description=Run OI Radar auto-update hourly
+
+[Timer]
+# 10 min after boot, then every hour with a small jitter to avoid herd effects.
+OnBootSec=10min
+OnUnitActiveSec=1h
+RandomizedDelaySec=5min
+Persistent=true
+Unit=oi-update.service
+
+[Install]
+WantedBy=timers.target

@@ -1,0 +1,15 @@
+[Unit]
+Description=OI Radar Auto Trader
+After=postgresql.service oi-scorer.service
+
+[Service]
+Type=simple
+User=oi-radar
+WorkingDirectory=/opt/oi-radar
+EnvironmentFile=/etc/oi-radar/oi-radar.env
+ExecStart=/opt/oi-radar/.venv/bin/python -m auto_trader.main
+Restart=always
+RestartSec=10
+
+[Install]
+WantedBy=multi-user.target

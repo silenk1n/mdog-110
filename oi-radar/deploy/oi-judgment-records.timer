@@ -1,0 +1,10 @@
+[Unit]
+Description=Export OI Radar judgment records hourly
+
+[Timer]
+OnCalendar=hourly
+Persistent=true
+Unit=oi-judgment-records.service
+
+[Install]
+WantedBy=timers.target

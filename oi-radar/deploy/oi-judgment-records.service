@@ -1,0 +1,10 @@
+[Unit]
+Description=OI Radar Judgment Records Export
+After=postgresql.service
+
+[Service]
+Type=oneshot
+User=oi-radar
+WorkingDirectory=/opt/oi-radar
+EnvironmentFile=/etc/oi-radar/oi-radar.env
+ExecStart=/opt/oi-radar/.venv/bin/python -m tools.judgment_records --output-dir /opt/oi-radar/reports/judgment-records --lookback-hours 96 --retention-days 4
